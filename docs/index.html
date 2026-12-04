@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SolBasis — Solana Perp Funding, Basis &amp; Risk Monitor</title>
+  <style>
+    :root { --bg:#080c12; --card:#101722; --border:#223046; --text:#e6edf3; --muted:#8b949e; --green:#3fb950; --red:#f85149; --amber:#d29922; --accent:#58a6ff; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); line-height:1.5; }
+    .container { max-width:1040px; margin:0 auto; padding:28px 20px; }
+    header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:20px; }
+    h1 { margin:0; font-size:1.7rem; }
+    .pill { font-size:0.78rem; padding:4px 10px; border-radius:999px; border:1px solid var(--border); background:#162030; color:var(--accent); }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px; margin-bottom:18px; }
+    .controls { display:flex; flex-wrap:wrap; gap:10px; align-items:end; }
+    label { display:block; font-size:0.8rem; color:var(--muted); margin-bottom:4px; }
+    select, input { padding:8px 12px; border-radius:8px; border:1px solid var(--border); background:#0c121b; color:var(--text); }
+    button { cursor:pointer; background:var(--accent); color:#06101a; border:none; border-radius:8px; padding:9px 14px; font-weight:700; }
+    .metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; margin-top:14px; }
+    .metric { background:#0c121b; border:1px solid var(--border); border-radius:8px; padding:12px; }
+    .metric .k { font-size:0.78rem; color:var(--muted); }
+    .metric .v { font-size:1.1rem; font-weight:700; margin-top:4px; }
+    table { width:100%; border-collapse:collapse; margin-top:10px; font-size:0.9rem; }
+    th, td { text-align:left; padding:9px 8px; border-bottom:1px solid var(--border); }
+    th { color:var(--muted); }
+    .pos { color:var(--green); font-weight:700; }
+    .neg { color:var(--red); font-weight:700; }
+    .alert { padding:10px 12px; border-radius:8px; border:1px solid var(--amber); background:rgba(210,153,34,0.1); margin-top:8px; font-size:0.9rem; }
+    footer { text-align:center; color:var(--muted); font-size:0.82rem; margin-top:24px; }
+    a { color:var(--accent); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>SolBasis</h1>
+        <div style="color:var(--muted); font-size:0.92rem;">Solana Perp Funding, Spot Basis &amp; Cross-Venue Risk Monitor</div>
+      </div>
+      <span class="pill" id="slotPill">Solana Slot: loading...</span>
+    </header>
+
+    <div class="card">
+      <div class="controls">
+        <div>
+          <label>Solana Asset</label>
+          <select id="asset">
+            <option value="SOL">SOL</option>
+            <option value="JUP">JUP</option>
+            <option value="BONK">BONK</option>
+            <option value="WIF">WIF</option>
+          </select>
+        </div>
+        <div>
+          <label>Basis Alert Threshold (bps)</label>
+          <input id="basisBps" value="15" style="width:120px;" />
+        </div>
+        <div>
+          <label>Carry Position (USD)</label>
+          <input id="posUsd" value="10000" style="width:130px;" />
+        </div>
+        <button onclick="scan()">Scan Venues</button>
+      </div>
+      <div class="metrics" id="summaryMetrics"></div>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0;">Divergence &amp; Funding Risk Alerts</h2>
+      <div id="alertsBox">Loading...</div>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0;">Perpetual Venues vs CoinGecko Spot</h2>
+      <table>
+        <thead>
+          <tr><th>Venue</th><th>Contract</th><th>Mark Price</th><th>Spot Basis</th><th>8h Funding</th><th>Annual APR</th><th>Open Interest</th><th>Est. Daily Carry</th></tr>
+        </thead>
+        <tbody id="venueRows"></tbody>
+      </table>
+    </div>
+
+    <footer>
+      Data provided by <a href="https://www.coingecko.com/" target="_blank" rel="noopener">CoinGecko</a> Derivatives &amp; Price API &amp; Solana Mainnet JSON-RPC.
+      Open-source MIT &mdash; <a href="https://github.com/sidsri14/solbasis" target="_blank" rel="noopener">github.com/sidsri14/solbasis</a>.
+    </footer>
+  </div>
+
+  <script>
+    const IDS = { SOL: "solana", JUP: "jupiter-exchange-solana", BONK: "bonk", WIF: "dogwifcoin" };
+    async function scan() {
+      const sym = document.getElementById("asset").value;
+      const bpsThresh = Number(document.getElementById("basisBps").value || 15);
+      const posUsd = Number(document.getElementById("posUsd").value || 10000);
+      try {
+        const [dRes, sRes, rRes] = await Promise.all([
+          fetch("https://api.coingecko.com/api/v3/derivatives?include_tickers=unexpired"),
+          fetch(`https://api.coingecko.com/api/v3/simple/price?ids=${IDS[sym]}&vs_currencies=usd`),
+          fetch("https://solana-rpc.publicnode.com", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getSlot" })
+          })
+        ]);
+        const tickers = await dRes.json();
+        const spotJson = await sRes.json();
+        const slotJson = await rRes.json();
+        const spot = Number(spotJson[IDS[sym]]?.usd || 0);
+        document.getElementById("slotPill").textContent = `Solana Slot: ${slotJson.result || "live"}`;
+
+        const venues = tickers.filter(t => (t.index_id || "").toUpperCase() === sym || (t.symbol || "").toUpperCase().startsWith(sym + "USDT") || (t.symbol || "").toUpperCase().startsWith(sym + "-USDT"))
+          .map(t => {
+            const p = Number(t.price || 0);
+            const f8 = Number(t.funding_rate || 0);
+            const apr = f8 * 3 * 365;
+            const basis = spot > 0 && p > 0 ? ((p - spot) / spot) * 10000 : 0;
+            const dailyCarry = posUsd * (f8 / 100) * 3;
+            return { market: t.market, symbol: t.symbol, p, basis, f8, apr, oi: Number(t.open_interest || 0), dailyCarry };
+          })
+          .filter(v => v.p > 0)
+          .sort((a, b) => b.oi - a.oi)
+          .slice(0, 12);
+
+        const totalOi = venues.reduce((s, v) => s + v.oi, 0);
+        const prices = venues.map(v => v.p);
+        const spreadBps = prices.length ? (((Math.max(...prices) - Math.min(...prices)) / Math.min(...prices)) * 10000).toFixed(2) : "0";
+
+        document.getElementById("summaryMetrics").innerHTML = `
+          <div class="metric"><div class="k">CoinGecko Spot (${sym})</div><div class="v">$${spot}</div></div>
+          <div class="metric"><div class="k">Tracked Perp Venues</div><div class="v">${venues.length}</div></div>
+          <div class="metric"><div class="k">Total Open Interest</div><div class="v">$${Math.round(totalOi).toLocaleString()}</div></div>
+          <div class="metric"><div class="k">Cross-Venue Spread</div><div class="v">${spreadBps} bps</div></div>
+        `;
+
+        const alerts = [];
+        venues.forEach(v => {
+          if (Math.abs(v.basis) >= bpsThresh) alerts.push(`<strong>[BASIS_DIVERGENCE]</strong> ${v.market} (${v.symbol}): ${v.basis.toFixed(2)} bps vs CoinGecko spot.`);
+          if (Math.abs(v.apr) >= 25) alerts.push(`<strong>[EXTREME_FUNDING]</strong> ${v.market}: ${v.apr.toFixed(2)}% annualized funding.`);
+        });
+        document.getElementById("alertsBox").innerHTML = alerts.length
+          ? alerts.slice(0, 5).map(a => `<div class="alert">${a}</div>`).join("")
+          : '<div style="color:var(--muted);">No divergence alerts above threshold.</div>';
+
+        document.getElementById("venueRows").innerHTML = venues.map(v => `<tr>
+          <td><strong>${v.market}</strong></td>
+          <td>${v.symbol}</td>
+          <td>$${v.p}</td>
+          <td class="${v.basis >= 0 ? "pos" : "neg"}">${v.basis.toFixed(2)} bps</td>
+          <td>${v.f8.toFixed(4)}%</td>
+          <td>${v.apr.toFixed(2)}%</td>
+          <td>$${Math.round(v.oi).toLocaleString()}</td>
+          <td>$${v.dailyCarry.toFixed(2)}/day</td>
+        </tr>`).join("");
+      } catch (e) {
+        document.getElementById("alertsBox").textContent = "Error: " + e.message;
+      }
+    }
+    scan();
+  </script>
+</body>
+</html>

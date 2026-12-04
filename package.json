@@ -1,0 +1,14 @@
+{
+  "name": "solbasis",
+  "version": "1.0.0",
+  "description": "Solana Perp Funding, Basis & Cross-Venue Risk Monitor powered by CoinGecko Derivatives API and Solana Mainnet RPC",
+  "type": "module",
+  "bin": {
+    "solbasis": "./src/cli.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "scan": "node src/cli.mjs scan"
+  },
+  "license": "MIT"
+}
